@@ -1,4 +1,4 @@
-name: Packaged Icom recovery
+name: Icom CI-V recovery
 
 on:
   push:
@@ -16,10 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: Linux x86-64
+          - platform: Linux x86-64 (source install)
             runner: ubuntu-24.04
-            spec: horus-gui.spec
-            package: dist/horus-gui_linux-x86_64.tar.gz
           - platform: Windows x64
             runner: windows-latest
             spec: horus-gui_win.spec
@@ -43,11 +41,12 @@ jobs:
           python-version: '3.11'
           cache: pip
 
-      - name: Install PortAudio development files
+      - name: Install Horus GUI from source on Linux
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes portaudio19-dev libegl1
+          python -m pip install -r requirements.txt horusdemodlib==0.6.2 .
 
       - name: Prepare macOS build
         if: runner.os == 'macOS'
@@ -62,6 +61,7 @@ jobs:
           cp "$gcc_bin"/{libgcc_s_seh-1,libstdc++-6,libwinpthread-1}.dll .
 
       - name: Build the packaged app
+        if: runner.os != 'Linux'
         run: |
           python -m pip install -r requirements.txt horusdemodlib==0.6.2 pyinstaller==6.22.3
           python -m PyInstaller --clean --noconfirm "${{ matrix.spec }}"
@@ -70,24 +70,24 @@ jobs:
         if: runner.os == 'macOS'
         run: hdiutil create -format UDZO -srcfolder dist/horus-gui.app "${{ matrix.package }}"
 
-      - name: Archive and extract Linux distribution for testing
-        if: runner.os == 'Linux'
-        run: |
-          tar -czf "${{ matrix.package }}" -C dist horus-gui
-          tar -xzf "${{ matrix.package }}" -C "$RUNNER_TEMP"
-          echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
-
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'Linux'
         with:
           name: horus-gui-${{ runner.os }}-${{ runner.arch }}
           path: ${{ matrix.package }}
           retention-days: 2
 
-      - name: Run packaged app against CI-V dropout
+      - name: Run CI-V dropout test
         timeout-minutes: 5
         env:
-          TEST_PACKAGE: ${{ runner.os == 'Linux' && format('{0}/horus-gui/horus-gui', runner.temp) || matrix.package }}
-        run: python -u testing/packaged_icom_smoke.py "$TEST_PACKAGE" --output-dir icom-smoke-results
+          TEST_PACKAGE: ${{ matrix.package }}
+        run: |
+          app="$TEST_PACKAGE"
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            export QT_QPA_PLATFORM=offscreen
+            app=$(command -v horus-gui)
+          fi
+          python -u testing/packaged_icom_smoke.py "$app" --output-dir icom-smoke-results
 
       - name: Show application log on failure
         if: failure()
