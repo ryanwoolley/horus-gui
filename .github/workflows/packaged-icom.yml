@@ -1,0 +1,106 @@
+name: Packaged Icom recovery
+
+on:
+  push:
+    branches: ["ci/packaged-icom"]
+
+permissions:
+  contents: read
+
+jobs:
+  packaged:
+    if: github.repository == 'ryanwoolley/horus-gui'
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x86-64
+            runner: ubuntu-24.04
+            spec: horus-gui.spec
+            package: dist/horus-gui_linux-x86_64.tar.gz
+          - platform: Windows x64
+            runner: windows-latest
+            spec: horus-gui_win.spec
+            package: dist/horus-gui.exe
+          - platform: macOS Apple Silicon
+            runner: macos-15
+            spec: horus-gui_osx_runner.spec
+            package: dist/horus-gui_OSX-M1.dmg
+          - platform: macOS Intel
+            runner: macos-15-intel
+            spec: horus-gui_osx_runner.spec
+            package: dist/horus-gui_OSX-Intel.dmg
+
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install PortAudio development files
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes portaudio19-dev
+
+      - name: Prepare macOS build
+        if: runner.os == 'macOS'
+        run: |
+          brew install portaudio
+          touch dummy.file
+
+      - name: Stage Windows runtime libraries
+        if: runner.os == 'Windows'
+        run: |
+          gcc_bin=$(dirname "$(command -v gcc)")
+          cp "$gcc_bin"/{libgcc_s_seh-1,libstdc++-6,libwinpthread-1}.dll .
+
+      - name: Build the packaged app
+        run: |
+          python -m pip install -r requirements.txt horusdemodlib==0.6.2 pyinstaller==6.22.3
+          python -m PyInstaller --clean --noconfirm "${{ matrix.spec }}"
+
+      - name: Create disk image
+        if: runner.os == 'macOS'
+        run: hdiutil create -format UDZO -srcfolder dist/horus-gui.app "${{ matrix.package }}"
+
+      - name: Archive and extract Linux distribution for testing
+        if: runner.os == 'Linux'
+        run: |
+          tar -czf "${{ matrix.package }}" -C dist horus-gui
+          tar -xzf "${{ matrix.package }}" -C "$RUNNER_TEMP"
+          echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: horus-gui-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ matrix.package }}
+          retention-days: 2
+
+      - name: Run packaged app against CI-V dropout
+        timeout-minutes: 5
+        env:
+          TEST_PACKAGE: ${{ runner.os == 'Linux' && format('{0}/horus-gui/horus-gui', runner.temp) || matrix.package }}
+        run: python -u testing/packaged_icom_smoke.py "$TEST_PACKAGE" --output-dir icom-smoke-results
+
+      - name: Show application log on failure
+        if: failure()
+        run: |
+          for log in icom-smoke-results/icom-*/gui.log; do
+            if [[ -f "$log" ]]; then tail -n 80 "$log"; fi
+          done
+
+      - name: Save GUI log and decoded packets
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: icom-recovery-logs-${{ runner.os }}-${{ runner.arch }}
+          path: icom-smoke-results/
+          if-no-files-found: ignore
+          retention-days: 7

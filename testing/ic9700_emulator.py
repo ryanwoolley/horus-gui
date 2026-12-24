@@ -60,7 +60,8 @@ TOKEN = b"\x11\x22\x33\x44"
 
 class IcomEmulator(object):
     def __init__(self, wav_file, control_port=50001, username=None, password=None,
-                 model="IC-9700", output="IF", dial_hz=434650000, move_dial=False):
+                 model="IC-9700", output="IF", dial_hz=434650000, move_dial=False,
+                 bind_host="0.0.0.0"):
         self.move_dial = move_dial
         self.base_dial_hz = dial_hz
         self.dial_hz = dial_hz
@@ -92,7 +93,7 @@ class IcomEmulator(object):
         for _name, _port in self.ports.items():
             _s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             _s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            _s.bind(("0.0.0.0", _port))
+            _s.bind((bind_host, _port))
             _s.setblocking(False)
             self.socks[_s] = _name
         logging.info(
