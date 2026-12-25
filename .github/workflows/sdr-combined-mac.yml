@@ -1,4 +1,4 @@
-name: Mac SDR combined
+name: SDR combined
 
 on:
   push:
@@ -61,6 +61,52 @@ jobs:
       - name: Check packaged imports without opening the GUI
         timeout-minutes: 2
         run: '"$RUNNER_TEMP/extracted/horus-gui.app/Contents/MacOS/horus-gui" --help'
+
+      - name: Test rigctl, I/Q decoding and SondeHub controls offline
+        run: python -m unittest -v testing.test_rigctl testing.test_sondehub_upload
+
+  build-windows:
+    if: github.repository == 'ryanwoolley/horus-gui'
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          architecture: x64
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt horusdemodlib==0.6.2 pyinstaller==6.22.3
+
+      - name: Build the standalone Windows executable
+        id: package
+        shell: bash
+        run: |
+          gcc_bin=$(dirname "$(command -v gcc)")
+          cp "$gcc_bin"/{libgcc_s_seh-1,libstdc++-6,libwinpthread-1}.dll .
+          python -m PyInstaller --clean --noconfirm horus-gui_win.spec
+          version=$(python -c 'from horusgui import __version__; print(__version__, end="")')
+          file="horus-gui-$version-sdr-windows-x64.exe"
+          mv dist/horus-gui.exe "dist/$file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - name: Check packaged imports without opening the GUI
+        timeout-minutes: 2
+        working-directory: dist
+        shell: bash
+        run: '"./${{ steps.package.outputs.file }}" --help'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/${{ steps.package.outputs.file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Test rigctl, I/Q decoding and SondeHub controls offline
         run: python -m unittest -v testing.test_rigctl testing.test_sondehub_upload
