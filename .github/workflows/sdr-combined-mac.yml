@@ -1,0 +1,66 @@
+name: Mac SDR combined
+
+on:
+  push:
+    branches: [ci/sdr-combined-mac]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'ryanwoolley/horus-gui'
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          brew install portaudio
+          export CPPFLAGS="-I$(brew --prefix portaudio)/include"
+          export LDFLAGS="-L$(brew --prefix portaudio)/lib"
+          python -m pip install -r requirements.txt horusdemodlib==0.6.2 pyinstaller==6.22.3
+
+      - name: Package macOS app and verify the extracted executable
+        id: package
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          version=$(python -c 'from horusgui import __version__; print(__version__)')
+          file="horus-gui-$version-sdr-${{ matrix.arch }}.zip"
+          touch dummy.file
+          python -m PyInstaller --clean --noconfirm horus-gui_osx_runner.spec
+          ditto -c -k --sequesterRsrc --keepParent dist/horus-gui.app "dist/$file"
+          ditto -x -k "dist/$file" "$RUNNER_TEMP/extracted"
+          test -x "$RUNNER_TEMP/extracted/horus-gui.app/Contents/MacOS/horus-gui"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/${{ steps.package.outputs.file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Check packaged imports without opening the GUI
+        timeout-minutes: 2
+        run: '"$RUNNER_TEMP/extracted/horus-gui.app/Contents/MacOS/horus-gui" --help'
+
+      - name: Test rigctl, I/Q decoding and SondeHub controls offline
+        run: python -m unittest -v testing.test_rigctl testing.test_sondehub_upload

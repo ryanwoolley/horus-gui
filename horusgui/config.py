@@ -8,7 +8,7 @@ import json
 import logging
 import os
 from pyqtgraph.Qt import QtCore
-from . import __version__
+from . import SETTINGS_VERSION
 from .modem import populate_modem_settings
 from .audio import populate_sample_rates
 from .icomlan import ICOM_WIDE_IF_LABEL
@@ -17,7 +17,7 @@ from horusdemodlib.payloads import download_latest_payload_id_list, download_lat
 import horusdemodlib.payloads
 
 default_config = {
-    "version": __version__,
+    "version": SETTINGS_VERSION,
     "audio_device": "None",
     "audio_sample_rate": "48000",
     "sdrpp_rigctl_enabled": False,
@@ -88,7 +88,7 @@ def read_config(widgets):
     global qt_settings, default_config
 
     # This is getting a bit ridiculous, need to re-think this approach.
-    OK_VERSIONS = [__version__, '0.6.2', '0.6.1.1', '0.6.1', '0.6.0', '0.5.0-beta1', '0.4.2', '0.4.1', '0.4.0', '0.3.19', '0.3.18', '0.3.17', '0.3.16', '0.3.15', '0.3.14', '0.3.13', '0.3.12', '0.3.11', '0.3.10', '0.3.9', '0.3.8', '0.3.7', '0.3.6', '0.3.5', '0.3.4', '0.3.1', '0.2.1']
+    OK_VERSIONS = [SETTINGS_VERSION, '0.6.2', '0.6.1.1', '0.6.1', '0.6.0', '0.5.0-beta1', '0.4.2', '0.4.1', '0.4.0', '0.3.19', '0.3.18', '0.3.17', '0.3.16', '0.3.15', '0.3.14', '0.3.13', '0.3.12', '0.3.11', '0.3.10', '0.3.9', '0.3.8', '0.3.7', '0.3.6', '0.3.5', '0.3.4', '0.3.1', '0.2.1']
     
     # Try and read in the version parameter from QSettings
     if qt_settings.value("version") not in OK_VERSIONS:
@@ -190,7 +190,7 @@ def save_config(widgets):
         default_config["habitat_upload_enabled"] = widgets[
             "sondehubUploadSelector"
         ].isChecked()
-        default_config["version"] = __version__
+        default_config["version"] = SETTINGS_VERSION
         default_config["habitat_call"] = widgets["userCallEntry"].text()
         default_config["habitat_lat"] = float(widgets["userLatEntry"].text())
         default_config["habitat_lon"] = float(widgets["userLonEntry"].text())

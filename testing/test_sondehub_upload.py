@@ -94,3 +94,46 @@ class SondeHubUploadTest(unittest.TestCase):
         upload.click()
         self.assertIsNot(worker, self.window.sondehub_uploader)
         self.window.sondehub_uploader.add.assert_not_called()
+
+    def test_iq_packets_follow_the_dial_and_survive_rigctl_loss(self):
+        import numpy as np
+        from horusdemodlib.demod import HorusLib
+        from horusdemodlib.encoder import Encoder
+
+        w = self.open_window(False, "Horus test station")
+        w["audioDeviceSelector"].addItem(gui.UDP_IQ_DEVICE_NAME)
+        w["audioDeviceSelector"].setCurrentText(gui.UDP_IQ_DEVICE_NAME)
+        self.assertFalse(w["sdrppRigctlSelector"].isHidden())
+        w["dialFreqEntry"].setText("433.000")
+        w["sdrppRigctlSelector"].setChecked(True)
+        enc = Encoder()
+        signal_hz = 432500000
+        # Use the real modem and packet callback, with no sockets or real uploads.
+        for offset in (-9500, 0, 6700):
+            with self.subTest(offset=offset), patch.object(gui, "HorusLib", HorusLib), \
+                    patch.object(gui.RigctlDial, "start"):
+                w["startDecodeButton"].click()
+                self.assertTrue(self.window.running)
+                w["snrPlotSNR"] = [12.0]
+                dial = self.window.rigctl_dial
+                dial._publish(signal_hz - offset, "RAW")
+                self.assertEqual(self.window.live_dial_display.text(), f"{(signal_hz-offset)/1e6:.6f}")
+                w["sondehubUploadSelector"].setChecked(True)
+                upload = self.window.sondehub_uploader.add
+                symbols = enc.bytes_to_4fsk_symbols(enc.create_horus_v2_packet(hours=12, minutes=59, seconds=1), preamble=32)
+                # 48 ksps, 100 baud, 270 Hz tone spacing, continuous phase.
+                tones = offset + (np.asarray(symbols * 3) - 1.5) * 270
+                phase = np.cumsum(np.repeat(tones, 480)) * (2 * np.pi / 48000)
+                iq = np.rint(3500 * np.exp(1j * phase).view(np.float64)).astype("<i2")
+                self.window.audio_stream.handle_samples(iq.tobytes(), len(iq) // 2)
+                self.assertTrue(upload.called)
+                self.assertAlmostEqual(upload.call_args.args[0]["f_centre"], signal_hz, delta=20)
+
+                dial._publish(None, None)
+                self.assertEqual(self.window.live_dial_display.text(), "")
+                upload.reset_mock()
+                self.window.audio_stream.handle_samples(iq.tobytes(), len(iq) // 2)
+                self.assertTrue(upload.called)
+                self.assertNotIn("f_centre", upload.call_args.args[0])
+                w["sondehubUploadSelector"].setChecked(False)
+                w["startDecodeButton"].click()

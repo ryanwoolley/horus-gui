@@ -50,6 +50,19 @@ class RigctlTests(unittest.TestCase):
             clock.return_value = 30
             self.assertIsNone(dial.packet_frequency_hz(frame))
 
+    def test_iq_needs_fresh_raw_vfo_and_uses_only_active_tones(self):
+        frame = SimpleNamespace(extended_stats=SimpleNamespace(f_est=[-270., 0., 700., 900.]))
+        dial = RigctlDial(Mock(), iq_tones=2)
+        with patch("horusgui.rigctl.time.monotonic", return_value=1) as clock:
+            for reply in (b"RAW\n0\n", b"USB\n2700\n"):
+                dial._publish(*connection(DIAL, reply).read_vfo())
+                self.assertIsNone(dial.packet_frequency_hz(frame))
+            for reply in (b"RAW\n48000\n", b"RAW\n30000\n"):
+                dial._publish(*connection(DIAL, reply).read_vfo())
+                self.assertEqual(dial.packet_frequency_hz(frame), 434649865)
+            clock.return_value = 5
+            self.assertIsNone(dial.packet_frequency_hz(frame))
+
     def test_stop_releases_a_silent_server(self):
         client, peer = socket.socketpair()
         dial = RigctlDial(Mock())
