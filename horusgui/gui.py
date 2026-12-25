@@ -132,6 +132,7 @@ class MainWindow(QMainWindow):
 
         # Processor objects
         self.spectrum_origin = 0.0  # Input frequency corresponding to zero on the plot.
+        self.default_estimator_limits = (100, 4000)
         self.manual_regions = {}  # Remember the selection in each frequency coordinate system.
         self.audio_stream = None
         self.icom_output_dialog = None
@@ -1105,28 +1106,47 @@ class MainWindow(QMainWindow):
 
     def configure_spectrum(self):
         """Match the spectrum and estimator bounds to the selected input."""
-        wide_if = (self.widgets["audioDeviceSelector"].currentText() == ICOM_LAN_DEVICE_NAME and
-                  self.widgets["icomLANOutputSelector"].currentText() == ICOM_WIDE_IF_LABEL)
-        origin = ICOM_LAN_IF_CENTRE if wide_if else 0.0
-        self.default_estimator_limits = (100, ICOM_LAN_SAMPLE_RATE // 2 - 100) if wide_if else (100, 4000)
-        if origin == self.spectrum_origin:
+        device = self.widgets["audioDeviceSelector"].currentText()
+        iq = device == UDP_IQ_DEVICE_NAME
+        origin = 0.0
+        if iq:
+            plot_low, plot_high = -UDP_SAMPLE_RATE // 2, UDP_SAMPLE_RATE // 2
+        elif (device == ICOM_LAN_DEVICE_NAME and
+              self.widgets["icomLANOutputSelector"].currentText() == ICOM_WIDE_IF_LABEL):
+            origin = ICOM_LAN_IF_CENTRE
+            plot_low, plot_high = -origin, ICOM_LAN_SAMPLE_RATE // 2 - origin
+        else:
+            plot_low, plot_high = 100, 4000
+
+        # Leave 100 Hz at each edge of the IF and I/Q passbands.
+        offset_plot = plot_low < 0
+        low, high = (plot_low + 100, plot_high - 100) if offset_plot else (plot_low, plot_high)
+        limits = (low + origin, high + origin)
+        if limits == self.default_estimator_limits:
             return
 
         region = self.widgets["estimatorRange"]
-        self.manual_regions[self.spectrum_origin] = region.getRegion()
+        self.manual_regions[self.default_estimator_limits] = region.getRegion()
+        self.default_estimator_limits = limits
         self.spectrum_origin = origin
-        low, high = (freq - origin for freq in self.default_estimator_limits)
         plot = self.widgets["spectrumPlot"]
-        # Show the full IF span while keeping the estimator clear of DC and Nyquist.
-        plot_low, plot_high = (-origin, ICOM_LAN_SAMPLE_RATE / 2 - origin) if wide_if else (low, high)
         self.widgets["spectrumPlotData"].clear()
-        for line in self.widgets["estimatorLines"]:
+        # Keep the labels clear of each other and the signal at a 48 kHz span.
+        positions = (0.90, 0.74, 0.26, 0.10) if iq else (0.9,) * 4
+        for line, position in zip(self.widgets["estimatorLines"], positions):
             line.hide()
-        plot.setLimits(xMin=plot_low, xMax=plot_high)
+            line.label.setPosition(position)
+        plot.setLimits(xMin=plot_low, xMax=plot_high, yMin=-160 if iq else -120)
+        self.widgets["spectrumPlotRange"] = [-100, -20]
+        plot.setYRange(-160 if iq else -100, -20)
+        self.widgets["audioDbfsValue"].setToolTip(
+            "Peak level of either 16-bit I/Q channel. If low, check the SDR's receive gain "
+            "and UDP output volume." if iq else ""
+        )
         plot.setXRange(plot_low, plot_high, padding=0)
-        plot.setLabel("bottom", "Offset from dial" if wide_if else "Frequency", units="Hz")
+        plot.setLabel("bottom", "Offset from dial" if offset_plot else "Frequency", units="Hz")
         region.setBounds((low, high))
-        region.setRegion(self.manual_regions.get(origin, (low, high)))
+        region.setRegion(self.manual_regions.get(limits, (low, high)))
 
 
     def update_manual_estimator(self):
@@ -1136,7 +1156,7 @@ class MainWindow(QMainWindow):
         _lower = _limits[0] + self.spectrum_origin
         _upper = _limits[1] + self.spectrum_origin
 
-        if self.horus_modem != None:
+        if self.horus_modem is not None and _lower < _upper:
             self.horus_modem.set_estimator_limits(_lower, _upper)
 
 
@@ -1167,24 +1187,26 @@ class MainWindow(QMainWindow):
         _scale = data["scale"] - self.spectrum_origin
         _data = data["fft"]
         _dbfs = data["dbfs"]
+        iq = self.widgets["audioDeviceSelector"].currentText() == UDP_IQ_DEVICE_NAME
 
+        trace = _data
         if self.widgets["fftSmoothingSelector"].isChecked():
             previous = self.widgets["spectrumPlotData"].getData()[1]
             if previous is not None and previous.shape == _data.shape:
-                _data_smoothed = previous * 0.75 + _data * 0.25
-            else:
-                _data_smoothed = _data
-            self.widgets["spectrumPlotData"].setData(_scale, _data_smoothed)
-        else:
-            self.widgets["spectrumPlotData"].setData(_scale, _data)
+                trace = previous * 0.75 + _data * 0.25
+        self.widgets["spectrumPlotData"].setData(_scale, trace)
 
         # Really basic IIR to smoothly adjust scale
         _old_max = self.widgets["spectrumPlotRange"][1]
         _tc = 0.1
         _new_max = float((_old_max * (1 - _tc)) + (np.max(_data) * _tc))
 
-        # Store new max
-        self.widgets["spectrumPlotRange"][1] = max(self.widgets["spectrumPlotRange"][0], _new_max)
+        # Weak I/Q can decode with the entire spectrum below the audio plot's floor.
+        lower = -100.0
+        if iq:
+            lower = max(-160.0, min(lower, float(np.median(trace)) - 10))
+            _new_max = max(_new_max, float(np.max(trace)))
+        self.widgets["spectrumPlotRange"] = [lower, max(lower, _new_max)]
 
         self.widgets["spectrumPlot"].setYRange(
             self.widgets["spectrumPlotRange"][0], self.widgets["spectrumPlotRange"][1] + 20
@@ -1198,12 +1220,15 @@ class MainWindow(QMainWindow):
         # Use same IIR to smooth out dBFS readings a little.
         _new_dbfs = float((self.widgets["audioDbfsValue_float"] * (1 - _tc)) + (_dbfs * _tc))
 
-        # Set dBFS value
-        if (_new_dbfs>-5.0):
+        # In 16-bit I/Q, -78 dBFS is about four counts. FFTProcess reports -99 for silence.
+        low_dbfs, high_dbfs = (-78.0, -3.0) if iq else (-50.0, -5.0)
+        if iq and _dbfs == -99.0:
+            _dbfs_ok = "NO I/Q"
+        elif _new_dbfs > high_dbfs:
             _dbfs_ok = "TOO HIGH"
-        elif (_new_dbfs < -90.0):
+        elif not iq and _new_dbfs < -90.0:
             _dbfs_ok = "NO AUDIO?"
-        elif (_new_dbfs < -50.0):
+        elif _new_dbfs < low_dbfs:
             _dbfs_ok = "LOW"
         else:
             _dbfs_ok = "GOOD"
@@ -1215,12 +1240,16 @@ class MainWindow(QMainWindow):
     def handle_status_update(self, status):
         """ Handle a new status frame """
 
+        if self.horus_modem is None:
+            return
+
         # Update Frequency estimator markers
         _fest_average = 0.0
         _fest_count = 0
         for _i in range(len(status.extended_stats.f_est)):
             _fest_pos = float(status.extended_stats.f_est[_i])
-            if _fest_pos != 0.0:
+            # A tone at zero is valid in I/Q. RTTY uses only the first two slots.
+            if _i < self.horus_modem.mfsk and (_fest_pos != 0.0 or self.horus_modem.stereo_iq):
                 _fest_pos -= self.spectrum_origin
                 _fest_average += _fest_pos
                 _fest_count += 1
@@ -1312,8 +1341,11 @@ class MainWindow(QMainWindow):
             if not from_icom and self.widgets["dialFreqEntry"].text() != "":
                 try:
                     _radio_dial = float(self.widgets["dialFreqEntry"].text())*1e6
-                    if self.widgets["fest_float"] is not None:
-                        # The mean tone offset is relative to the dial, including in wide IF mode.
+                    if self.horus_modem is not None and self.horus_modem.stereo_iq:
+                        # The spectrum display can still be showing the previous packet.
+                        count = self.horus_modem.mfsk
+                        _radio_dial += sum(frame.extended_stats.f_est[0:count]) / count
+                    elif self.widgets["fest_float"] is not None:
                         _radio_dial += self.widgets["fest_float"]
 
                 except:
@@ -1578,9 +1610,9 @@ class MainWindow(QMainWindow):
             self.widgets['latestDecodedAgeData'].setText("No packet yet!")
             # Grab settings off widgets
             _dev_name = self.widgets["audioDeviceSelector"].currentText()
-            if _dev_name == 'UDP Audio (127.0.0.1:7355)':
-                # Override sample rate for GQRX UDP input.
-                _sample_rate = 48000
+            stereo_iq = _dev_name == UDP_IQ_DEVICE_NAME
+            if _dev_name in UDP_DEVICES:
+                _sample_rate = UDP_SAMPLE_RATE
             elif _dev_name == ICOM_LAN_DEVICE_NAME:
                 # The Icom network protocol streams RX audio at a fixed 48 kHz.
                 _sample_rate = ICOM_LAN_SAMPLE_RATE
@@ -1644,7 +1676,8 @@ class MainWindow(QMainWindow):
                 stride=STRIDE,
                 update_decimation=1,
                 fs=_sample_rate,
-                range=self.default_estimator_limits,
+                range=(-_sample_rate // 2, _sample_rate // 2) if stereo_iq else self.default_estimator_limits,
+                stereo_iq=stereo_iq,
             )
 
             # Create FFT Processor worker thread
@@ -1666,7 +1699,8 @@ class MainWindow(QMainWindow):
                 rate=_modem_rate,
                 tone_spacing=_modem_tone_spacing,
                 callback=self.handle_new_packet_emit,
-                sample_rate=_sample_rate
+                sample_rate=_sample_rate,
+                stereo_iq=stereo_iq,
             )
 
             # Set manual estimator limits, if enabled
@@ -1676,10 +1710,11 @@ class MainWindow(QMainWindow):
                 self.horus_modem.set_estimator_limits(*self.default_estimator_limits)
 
             # Setup Audio (or UDP input)
-            if _dev_name == 'UDP Audio (127.0.0.1:7355)':
+            if _dev_name in UDP_DEVICES:
                 self.audio_stream = UDPStream(
                     udp_port=7355,
                     fs=_sample_rate,
+                    stereo_iq=stereo_iq,
                     block_size=self.fft_process.stride,
                     fft_input=self.fft_process.add_samples,
                     modem=self.horus_modem,

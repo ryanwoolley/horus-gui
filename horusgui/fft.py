@@ -18,13 +18,15 @@ class FFTProcess(object):
         sample_width=2,
         range=[100, 4000],
         callback=None,
+        stereo_iq=False,
     ):
         self.nfft = nfft
         self.stride = stride
         self.update_decimation = update_decimation
         self.update_counter = 0
         self.fs = fs
-        self.sample_width = sample_width
+        self.stereo_iq = stereo_iq
+        self.sample_width = sample_width * (2 if stereo_iq else 1)
         self.range = range
 
         self.callback = callback
@@ -58,18 +60,21 @@ class FFTProcess(object):
         # Advance sample buffer
         self.sample_buffer = self.sample_buffer[self.stride * self.sample_width :]
 
-        # Calculate Maximum value
-        _raw_max = raw_data.max()
-        if(_raw_max>0):
-            # Calculate FFT
-            _fft = 20 * np.log10(
-                np.abs(np.fft.fftshift(np.fft.fft(raw_data * self.window)))
-            ) - 20 * np.log10(self.nfft)
+        if self.stereo_iq:
+            # Measure peak level on either input channel before forming I + jQ.
+            _raw_max = np.abs(raw_data).max()
+            raw_data = raw_data[0::2] + 1j * raw_data[1::2]
+        else:
+            _raw_max = raw_data.max()
+        if _raw_max > 0:
+            # Keep empty bins finite so the smoothed spectrum can recover.
+            magnitude = np.abs(np.fft.fftshift(np.fft.fft(raw_data * self.window))) / self.nfft
+            _fft = 20 * np.log10(np.maximum(magnitude, 1e-8))
 
             # Calculate dBFS value.
             _dbfs = 20*np.log10(_raw_max)
         else:
-            _fft = np.zeros(self.nfft)*np.nan
+            _fft = np.full(self.nfft, -160.0)
             _dbfs = -99.0
 
         if self.callback != None:
@@ -83,7 +88,7 @@ class FFTProcess(object):
 
         self.sample_buffer.extend(samples)
 
-        while len(self.sample_buffer) > self.nfft * self.sample_width:
+        while len(self.sample_buffer) >= self.nfft * self.sample_width:
             self.perform_fft()
 
     def processing_thread(self, info_callback=None):

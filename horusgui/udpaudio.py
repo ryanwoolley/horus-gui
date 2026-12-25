@@ -1,16 +1,18 @@
-# UDP Audio Source (Obtaining audio from GQRX)
+# UDP audio and I/Q input
 import socket
 from threading import Event, Lock
 
 
 class UDPStream(object):
-    """ Listen for UDP Audio data from GQRX (s16, 48kHz), and pass data around to different callbacks """
+    """Receive 48 kS/s signed 16-bit mono audio or interleaved I/Q."""
 
-    def __init__(self, udp_port=7355, fs=48000, block_size=8192, fft_input=None, modem=None, stats_callback = None):
+    def __init__(self, udp_port=7355, fs=48000, block_size=8192, fft_input=None,
+                 modem=None, stats_callback=None, stereo_iq=False):
 
         self.udp_port = udp_port
         self.fs = fs
         self.block_size = block_size
+        self.frame_bytes = 4 if stereo_iq else 2
 
         self.fft_input = fft_input
 
@@ -45,8 +47,9 @@ class UDPStream(object):
                     except socket.timeout:
                         continue
 
-                    if not self._stopped.is_set():
-                        self.handle_samples(data, len(data) // 2)
+                    # Drop incomplete frames so a bad datagram cannot swap I and Q.
+                    if not self._stopped.is_set() and len(data) % self.frame_bytes == 0:
+                        self.handle_samples(data, len(data) // self.frame_bytes)
 
     def handle_samples(self, data, frame_count, time_info="", status_flags=""):
         """ Handle incoming samples from pyaudio """

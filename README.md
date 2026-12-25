@@ -13,8 +13,22 @@ A short guide on how to receive a Horus Binary payload using Horus-GUI is [avail
 
 ### Audio Sources
 In addition to sound card inputs, Horus-GUI supports:
-* **UDP Audio (127.0.0.1:7355)** - 48 kHz s16 UDP audio, as output by GQRX or SDR++.
+* **UDP Audio (127.0.0.1:7355)** - 48 kHz mono, signed 16-bit audio from Gqrx or SDR++.
+* **UDP I/Q (127.0.0.1:7355)** - 48 kS/s interleaved, signed 16-bit I/Q. Use this input to follow a drifting signal on either side of the SDR dial.
 * **Icom Network (LAN/WLAN)** - Receives the RX audio stream directly from the network interface of an Icom IC-705 (and other radios using the Icom 'RS-BA1' network protocol). Configure the radio's address, control port (default 50001), and a Network User ID/password under the 'Radio' tab (only visible when this audio device is selected). On the radio, 'Network Control' must be enabled (MENU -> SET -> Connectors -> Network), and the radio power-cycled after enabling it. When you click **Start**, Horus-GUI checks the radio’s LAN/WLAN output against the **Audio Output** selection. If they differ, it offers to change the radio’s LAN/WLAN output, then reads the setting back before decoding. For **AF (Demodulated Audio)**, use USB mode and tune below the signal. For **IF (24 kHz Span)**, tune near the transmitter frequency. Horus-GUI searches the received passband on both sides of the dial so it can follow a drifting signal. Enable **Manual Estim. Limits** and drag the spectrum selection to narrow that search, or to select a single transmitter if there are multiple within the passband (otherwise the strongest transmitter will 'win'). Network reception has been tested on the IC-705, IC-905, IC-9700, and IC-R8600.
+
+#### Receiving UDP I/Q
+
+Tune the SDR to the expected transmitter frequency. Send stereo UDP to
+`127.0.0.1:7355` at 48,000 samples per second, with I on the left and Q on the right.
+
+* **SDR++** — Select **RAW** in Radio. In the Network sink, select UDP, enable **Stereo** and click **Start**.
+* **Gqrx** — Select **Raw I/Q**, choose the **Wide** filter and enable stereo UDP streaming.
+
+Select **UDP I/Q** in Horus GUI. The spectrum shows ±24 kHz around the dial.
+The decoder searches ±23.9 kHz by default, but the SDR's filter determines
+how much of that span reaches Horus. For example, Gqrx's Wide preset passes
+about ±15 kHz. Use **Manual Estim. Limits** to isolate one transmitter.
 
 ### Important Performance Notes
 The FSK demodulator at the core of this application expects the transmitter to behave like a modem. That is, it should:
