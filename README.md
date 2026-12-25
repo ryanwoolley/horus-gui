@@ -30,6 +30,36 @@ The decoder searches ±23.9 kHz by default, but the SDR's filter determines
 how much of that span reaches Horus. For example, Gqrx's Wide preset passes
 about ±15 kHz. Use **Manual Estim. Limits** to isolate one transmitter.
 
+#### Reading the receiver dial with UDP Audio or UDP I/Q
+
+In SDR++, use USB for 48 kHz mono audio or RAW for stereo I/Q as described
+above. Send UDP to `127.0.0.1:7355`. In **Rigctl Server**, select the same
+Radio under **Controlled VFO** and start the server.
+Disconnect any test client from Rigctl Server so Horus GUI can connect.
+Horus GUI only reads the VFO, so SDR++'s **Tuning** permission can stay off.
+
+In Horus GUI, select the matching UDP input, check **Use SDR Dial Frequency** on the
+**SondeHub** tab and select a **Rigctl Port**. Use **4532 (SDR++)** for
+SDR++ or SDRangel, **7356 (gqrx)** for Gqrx, or **Other** to enter a custom
+TCP port. Enable the receiver's rigctl server (called **Remote control** in
+Gqrx), then click **Start** in Horus. The connection uses `127.0.0.1`.
+The **Radio** field holds your station's radio description. **Radio Dial Freq
+(MHz)** shows the receiver's live frequency in grey. Turning **Use SDR Dial
+Frequency** off gives you a blank field for optional manual entry.
+
+The UDP audio destination for Horus is `127.0.0.1:7355`. SDR++ Network Sink
+and Gqrx default to that port. In SDRangel, select the USB SSB Demodulator
+channel in **RigCtl Server**. On that channel's audio output device, enable
+**Copy audio to UDP**, change the destination port from `9998` to `7355`,
+and use 48 kHz mono L16 with RTP off.
+
+Horus polls the dial about once per second. A packet received during a retune
+can use the preceding dial reading. Horus adds the mean tone offset to the
+dial for each packet. With UDP I/Q, offsets below the dial are negative.
+Packets omit the frequency unless a fresh reading confirms USB for mono
+audio or RAW for I/Q. If the connection drops, the dial clears and decoding
+continues.
+
 ### Important Performance Notes
 The FSK demodulator at the core of this application expects the transmitter to behave like a modem. That is, it should:
 * Have a symbol rate which is close to the desired symbol rate (within +/- 1000 ppm).
