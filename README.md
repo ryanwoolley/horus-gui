@@ -16,6 +16,36 @@ In addition to sound card inputs, Horus-GUI supports:
 * **UDP Audio (127.0.0.1:7355)** - 48 kHz s16 UDP audio, as output by GQRX or SDR++.
 * **Icom Network (LAN/WLAN)** - Receives the RX audio stream directly from the network interface of an Icom IC-705 (and other radios using the Icom 'RS-BA1' network protocol). Configure the radio's address, control port (default 50001), and a Network User ID/password under the 'Radio' tab (only visible when this audio device is selected). On the radio, 'Network Control' must be enabled (MENU -> SET -> Connectors -> Network), and the radio power-cycled after enabling it. When you click **Start**, Horus-GUI checks the radio’s LAN/WLAN output against the **Audio Output** selection. If they differ, it offers to change the radio’s LAN/WLAN output, then reads the setting back before decoding. For **AF (Demodulated Audio)**, use USB mode and tune below the signal. For **IF (24 kHz Span)**, tune near the transmitter frequency. Horus-GUI searches the received passband on both sides of the dial so it can follow a drifting signal. Enable **Manual Estim. Limits** and drag the spectrum selection to narrow that search, or to select a single transmitter if there are multiple within the passband (otherwise the strongest transmitter will 'win'). Network reception has been tested on the IC-705, IC-905, IC-9700, and IC-R8600.
 
+#### Reading the receiver dial with UDP audio
+
+In SDR++, set the Radio VFO to USB and send its Network Sink audio to
+`127.0.0.1:7355` as 48 kHz mono UDP. In **Rigctl Server**, select the same
+Radio under **Controlled VFO** and start the server.
+Disconnect any test client from Rigctl Server so Horus GUI can connect.
+Horus GUI only reads the VFO, so SDR++'s **Tuning** permission can stay off.
+
+In Horus GUI, select **UDP Audio**, check **Use SDR Dial Frequency** on the
+**SondeHub** tab and select a **Rigctl Port**. Use **4532 (SDR++)** for
+SDR++ or SDRangel, **7356 (gqrx)** for Gqrx, or **Other** to enter a custom
+TCP port. Enable the receiver's rigctl server (called **Remote control** in
+Gqrx), then click **Start** in Horus. The connection uses `127.0.0.1`.
+The **Radio** field holds your station's radio description. **Radio Dial Freq
+(MHz)** shows the receiver's live frequency in grey. Turning **Use SDR Dial
+Frequency** off gives you a blank field for optional manual entry.
+
+The UDP audio destination for Horus is `127.0.0.1:7355`. SDR++ Network Sink
+and Gqrx default to that port. In SDRangel, select the USB SSB Demodulator
+channel in **RigCtl Server**. On that channel's audio output device, enable
+**Copy audio to UDP**, change the destination port from `9998` to `7355`,
+and use 48 kHz mono L16 with RTP off.
+
+Horus polls the dial about once per second. A packet received during a retune
+can use the preceding dial reading. When the receiver confirms USB, Horus
+adds the mean received audio tone frequency to the dial for the packet
+frequency. Other or unavailable modes can still show the dial. If the
+connection drops, the dial clears and decoding continues. Packets omit the
+frequency until Horus has a fresh USB reading.
+
 ### Important Performance Notes
 The FSK demodulator at the core of this application expects the transmitter to behave like a modem. That is, it should:
 * Have a symbol rate which is close to the desired symbol rate (within +/- 1000 ppm).

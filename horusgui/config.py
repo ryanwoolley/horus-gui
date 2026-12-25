@@ -12,6 +12,7 @@ from . import __version__
 from .modem import populate_modem_settings
 from .audio import populate_sample_rates
 from .icomlan import ICOM_WIDE_IF_LABEL
+from .rigctl import DEFAULT_RIGCTL_PORT, GQRX_RIGCTL_PORT
 from horusdemodlib.payloads import download_latest_payload_id_list, download_latest_custom_field_list, read_payload_list, read_custom_field_list
 import horusdemodlib.payloads
 
@@ -19,6 +20,9 @@ default_config = {
     "version": __version__,
     "audio_device": "None",
     "audio_sample_rate": "48000",
+    "sdrpp_rigctl_enabled": False,
+    "rigctl_port_preset": str(DEFAULT_RIGCTL_PORT),
+    "rigctl_custom_port": GQRX_RIGCTL_PORT,
     "modem": "Horus Binary v1 (Legacy)",
     "baud_rate": -1,
     "habitat_upload_enabled": True,
@@ -121,6 +125,15 @@ def read_config(widgets):
         # Try and set the audio device.
         # If the audio device is not in the available list of devices, this will fail silently.
         widgets["audioDeviceSelector"].setCurrentText(default_config["audio_device"])
+        widgets["sdrppRigctlSelector"].setChecked(ValueToBool(default_config["sdrpp_rigctl_enabled"]) is True)
+        port_selector = widgets["rigctlPortSelector"]
+        preset = port_selector.findData(str(default_config["rigctl_port_preset"]))
+        port_selector.setCurrentIndex(max(0, preset))
+        try:
+            port = int(default_config["rigctl_custom_port"])
+        except (TypeError, ValueError):
+            port = GQRX_RIGCTL_PORT
+        widgets["rigctlCustomPortEntry"].setValue(port if 1 <= port <= 65535 else GQRX_RIGCTL_PORT)
         # Populate the list of valid sample rates
         populate_sample_rates(widgets)
         # Attempt to set the configured sample rate. This will fail silently if it does not exist.
@@ -189,6 +202,9 @@ def save_config(widgets):
         default_config["ozimux_enabled"] = widgets["ozimuxUploadSelector"].isChecked()
         default_config["ozimux_udp_port"] = int(widgets["ozimuxUDPEntry"].text())
         default_config["audio_device"] = widgets["audioDeviceSelector"].currentText()
+        default_config["sdrpp_rigctl_enabled"] = widgets["sdrppRigctlSelector"].isChecked()
+        default_config["rigctl_port_preset"] = widgets["rigctlPortSelector"].currentData()
+        default_config["rigctl_custom_port"] = widgets["rigctlCustomPortEntry"].value()
         default_config["audio_sample_rate"] = widgets["audioSampleRateSelector"].currentText()
         default_config["modem"] = widgets["horusModemSelector"].currentText()
         default_config["baud_rate"] = int(widgets["horusModemRateSelector"].currentText())

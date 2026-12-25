@@ -6,6 +6,9 @@ import time
 from .icomlan import ICOM_LAN_DEVICE_NAME, ICOM_LAN_SAMPLE_RATE
 
 
+UDP_AUDIO_DEVICE_NAME = 'UDP Audio (127.0.0.1:7355)'
+
+
 # Global PyAudio object
 pyAudio = None
 audioStream = None
@@ -24,7 +27,7 @@ def init_audio(widgets):
     # Clear list
     widgets["audioDeviceSelector"].clear()
     # Add in the 'dummy' GQRX UDP interface
-    widgets["audioDeviceSelector"].addItem('UDP Audio (127.0.0.1:7355)')
+    widgets["audioDeviceSelector"].addItem(UDP_AUDIO_DEVICE_NAME)
     # Add in the Icom Network Radio interface
     widgets["audioDeviceSelector"].addItem(ICOM_LAN_DEVICE_NAME)
 
@@ -76,7 +79,7 @@ def populate_sample_rates(widgets):
     _dev_name = widgets["audioDeviceSelector"].currentText()
 
     
-    if _dev_name == 'UDP Audio (127.0.0.1:7355)':
+    if _dev_name == UDP_AUDIO_DEVICE_NAME:
         # Add in fixed sample rate for GQRX/SDR++ input, which only outputs at 48 kHz.
         widgets["audioSampleRateSelector"].addItem(str(48000))
         widgets["audioSampleRateSelector"].setCurrentIndex(0)

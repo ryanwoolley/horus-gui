@@ -32,6 +32,7 @@ from .udpaudio import *
 from .icomlan import IcomLANStream, ICOM_LAN_DEVICE_NAME, ICOM_LAN_IF_CENTRE, ICOM_LAN_SAMPLE_RATE, ICOM_WIDE_IF_LABEL
 from .fft import *
 from .macos_power import MacIdleSleepAssertion
+from .rigctl import DEFAULT_RIGCTL_PORT, GQRX_RIGCTL_PORT, RigctlDial
 from .modem import *
 from .config import *
 from .utils import position_info
@@ -114,7 +115,7 @@ def resource_path(relative_path):
 
 
 class MainWindow(QMainWindow):
-    icom_dial_changed = pyqtSignal(object, object)
+    dial_changed = pyqtSignal(object, object)
     icom_output_prompt = pyqtSignal(object, object, str, str, object)
 
     def __init__(self):
@@ -134,6 +135,7 @@ class MainWindow(QMainWindow):
         self.spectrum_origin = 0.0  # Input frequency corresponding to zero on the plot.
         self.manual_regions = {}  # Remember the selection in each frequency coordinate system.
         self.audio_stream = None
+        self.rigctl_dial = None
         self.icom_output_dialog = None
         self.icom_output_prompt.connect(self.show_icom_output_prompt)
         self.fft_process = None
@@ -292,7 +294,7 @@ class MainWindow(QMainWindow):
         self.widgets["userAntennaEntry"].setToolTip("A text description of your station's antenna.")
         self.widgets["userAntennaEntry"].textEdited.connect(self.update_uploader_details)
         self.widgets["userRadioLabel"] = QLabel("<b>Radio:</b>")
-        self.widgets["userRadioEntry"] = QLineEdit("Horus-GUI " + __version__)
+        self.widgets["userRadioEntry"] = QLineEdit()
         self.widgets["userRadioEntry"].setToolTip(
             "A text description of your station's radio setup.\n"\
             "This field will be automatically prefixed with Horus-GUI\n"\
@@ -312,21 +314,72 @@ class MainWindow(QMainWindow):
             "Icom Network reads the dial from the radio. If the read times out,\n"\
             "telemetry uploads continue without a frequency."\
         )
-        self.icom_dial_display = QLineEdit()
-        self.icom_dial_display.setEnabled(False)
-        self.icom_dial_display.setPlaceholderText("Awaiting radio")
-        self.icom_dial_display.setToolTip("Live LAN/WLAN dial frequency in MHz.")
+        self.live_dial_display = QLineEdit()
+        self.live_dial_display.setEnabled(False)
+        self.live_dial_display.setToolTip("Live receiver dial frequency in MHz.")
         dial_fields = QStackedWidget()
         dial_fields.addWidget(self.widgets["dialFreqEntry"])
-        dial_fields.addWidget(self.icom_dial_display)
+        dial_fields.addWidget(self.live_dial_display)
 
-        def select_dial_field(device):
-            dial_fields.setCurrentIndex(1 if device == ICOM_LAN_DEVICE_NAME else 0)
-
+        rigctl_label = QLabel("<b>Use SDR Dial Frequency:</b>")
+        rigctl_selector = QCheckBox()
+        rigctl_selector.setAccessibleName("Use SDR Dial Frequency")
+        rigctl_label.setBuddy(rigctl_selector)
+        rigctl_selector.setToolTip(
+            "Read the tuned frequency via rigctl from the local receiver supplying UDP audio.\n"
+            "Use upper sideband (USB) to include the signal frequency with decoded packets."
+        )
+        self.widgets["sdrppRigctlSelector"] = rigctl_selector
+        port_label = QLabel("<b>Rigctl Port:</b>")
+        port_selector = QComboBox()
+        port_label.setBuddy(port_selector)
+        port_selector.addItem(f"{DEFAULT_RIGCTL_PORT} (SDR++)", str(DEFAULT_RIGCTL_PORT))
+        port_selector.addItem(f"{GQRX_RIGCTL_PORT} (gqrx)", str(GQRX_RIGCTL_PORT))
+        port_selector.addItem("Other", "")
+        port_selector.setToolTip("TCP port of the rigctl server on 127.0.0.1.")
+        self.widgets["rigctlPortSelector"] = port_selector
+        custom_port = QSpinBox()
+        custom_port.setRange(1, 65535)
+        custom_port.setValue(GQRX_RIGCTL_PORT)
+        custom_port.setAccessibleName("Custom rigctl port")
+        custom_port.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.widgets["rigctlCustomPortEntry"] = custom_port
+        port_fields = QWidget()
+        port_fields.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        port_row = QHBoxLayout(port_fields)
+        port_row.setContentsMargins(0, 0, 0, 0)
+        # Reserve the controls' native sizes even when the port row is blank.
+        for control, stretch in ((port_label, 1), (port_selector, 1), (custom_port, 0)):
+            policy = control.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            control.setSizePolicy(policy)
+            port_row.addWidget(control, stretch)
         device_selector = self.widgets["audioDeviceSelector"]
+
+        def select_dial_field():
+            device = device_selector.currentText()
+            udp = device == UDP_AUDIO_DEVICE_NAME
+            rigctl_label.setVisible(udp)
+            rigctl_selector.setVisible(udp)
+            use_rigctl = udp and rigctl_selector.isChecked()
+            port_fields.setVisible(udp)
+            port_label.setVisible(use_rigctl)
+            port_selector.setVisible(use_rigctl)
+            custom_port.setVisible(use_rigctl and port_selector.currentData() == "")
+            icom = device == ICOM_LAN_DEVICE_NAME
+            self.live_dial_display.setPlaceholderText("Awaiting radio" if icom else "")
+            dial_fields.setCurrentIndex(1 if icom or use_rigctl else 0)
+
+        def toggle_sdr_dial(checked):
+            if not checked and device_selector.currentText() == UDP_AUDIO_DEVICE_NAME:
+                self.widgets["dialFreqEntry"].clear()
+            select_dial_field()
+
         device_selector.currentTextChanged.connect(select_dial_field)
-        select_dial_field(device_selector.currentText())
-        self.icom_dial_changed.connect(self.show_icom_dial)
+        rigctl_selector.toggled.connect(toggle_sdr_dial)
+        port_selector.currentIndexChanged.connect(select_dial_field)
+        select_dial_field()
+        self.dial_changed.connect(self.show_live_dial)
         self.widgets["sondehubPositionNotesLabel"] = QLabel("")
 
         self.widgets["saveSettingsButton"] = QPushButton("Save Settings")
@@ -347,10 +400,13 @@ class MainWindow(QMainWindow):
         w1_habitat.addWidget(self.widgets["userRadioEntry"], 5, 1, 1, 2)
         w1_habitat.addWidget(self.widgets["dialFreqLabel"], 6, 0, 1, 1)
         w1_habitat.addWidget(dial_fields, 6, 1, 1, 2)
-        w1_habitat.addWidget(self.widgets["habitatUploadPosition"], 7, 0, 1, 3)
-        w1_habitat.addWidget(self.widgets["sondehubPositionNotesLabel"], 8, 0, 1, 3)
-        w1_habitat.setRowStretch(9, 1) 
-        w1_habitat.addWidget(self.widgets["saveSettingsButton"], 10, 0, 1, 3)
+        w1_habitat.addWidget(rigctl_label, 7, 0)
+        w1_habitat.addWidget(rigctl_selector, 7, 1, 1, 2)
+        w1_habitat.addWidget(port_fields, 8, 0, 1, 3)
+        w1_habitat.addWidget(self.widgets["habitatUploadPosition"], 9, 0, 1, 3)
+        w1_habitat.addWidget(self.widgets["sondehubPositionNotesLabel"], 10, 0, 1, 3)
+        w1_habitat.setRowStretch(11, 1)
+        w1_habitat.addWidget(self.widgets["saveSettingsButton"], 12, 0, 1, 3)
         w1_habitat_widget.setLayout(w1_habitat)
 
         w1_other_widget = QWidget()
@@ -957,6 +1013,7 @@ class MainWindow(QMainWindow):
             self.audio_stream.stop()
         except Exception as e:
             pass
+        self.stop_rigctl()
 
         try:
             if self.horus_modem:
@@ -1273,19 +1330,24 @@ class MainWindow(QMainWindow):
         else:
             return np.max(self.widgets["snrPlotSNR"])
 
-    def show_icom_dial(self, stream, hz):
+    def stop_rigctl(self):
+        if self.rigctl_dial is not None:
+            self.rigctl_dial.stop()
+            self.rigctl_dial = None
+
+    def show_live_dial(self, stream, hz):
         if stream is self.audio_stream and self.running:
-            self.icom_dial_display.setText(f"{hz / 1e6:.6f}" if hz else "")
+            self.live_dial_display.setText(f"{hz / 1e6:.6f}" if hz else "")
 
     def handle_new_packet_emit(self, frame):
         stream = self.audio_stream
-        from_icom = isinstance(stream, IcomLANStream)
-        frequency = stream.packet_frequency_hz(frame) if from_icom else None
-        self.new_packet_signal.info.emit((frame, from_icom, frequency))
+        dial_source = stream if isinstance(stream, IcomLANStream) else self.rigctl_dial
+        frequency = dial_source.packet_frequency_hz(frame) if dial_source is not None else None
+        self.new_packet_signal.info.emit((frame, dial_source is not None, frequency))
 
     def handle_new_packet(self, packet):
         """ Handle receipt of a newly decoded packet """
-        frame, from_icom, frequency = packet
+        frame, automatic_dial, frequency = packet
 
         if len(frame.data) > 0:
             if type(frame.data) == bytes:
@@ -1309,7 +1371,7 @@ class MainWindow(QMainWindow):
             # Grab other metadata out of the GUI
             _radio_dial = frequency
 
-            if not from_icom and self.widgets["dialFreqEntry"].text() != "":
+            if not automatic_dial and self.widgets["dialFreqEntry"].text() != "":
                 try:
                     _radio_dial = float(self.widgets["dialFreqEntry"].text())*1e6
                     if self.widgets["fest_float"] is not None:
@@ -1578,7 +1640,7 @@ class MainWindow(QMainWindow):
             self.widgets['latestDecodedAgeData'].setText("No packet yet!")
             # Grab settings off widgets
             _dev_name = self.widgets["audioDeviceSelector"].currentText()
-            if _dev_name == 'UDP Audio (127.0.0.1:7355)':
+            if _dev_name == UDP_AUDIO_DEVICE_NAME:
                 # Override sample rate for GQRX UDP input.
                 _sample_rate = 48000
             elif _dev_name == ICOM_LAN_DEVICE_NAME:
@@ -1676,7 +1738,7 @@ class MainWindow(QMainWindow):
                 self.horus_modem.set_estimator_limits(*self.default_estimator_limits)
 
             # Setup Audio (or UDP input)
-            if _dev_name == 'UDP Audio (127.0.0.1:7355)':
+            if _dev_name == UDP_AUDIO_DEVICE_NAME:
                 self.audio_stream = UDPStream(
                     udp_port=7355,
                     fs=_sample_rate,
@@ -1685,6 +1747,14 @@ class MainWindow(QMainWindow):
                     modem=self.horus_modem,
                 )
                 
+                if self.widgets["sdrppRigctlSelector"].isChecked():
+                    port = self.widgets["rigctlPortSelector"].currentData() or self.widgets["rigctlCustomPortEntry"].value()
+                    self.rigctl_dial = RigctlDial(
+                        lambda hz, stream=self.audio_stream: self.dial_changed.emit(stream, hz),
+                        port=int(port),
+                    )
+                    self.rigctl_dial.start()
+
                 # Create UDP stream worker thread
                 worker = Worker(self.audio_stream.udp_listen_thread)
                 worker.signals.info.connect(self.handle_status_update)
@@ -1694,7 +1764,7 @@ class MainWindow(QMainWindow):
                 self.audio_stream = IcomLANStream(
                     desired_output="IF" if self.widgets["icomLANOutputSelector"].currentText() == ICOM_WIDE_IF_LABEL else "AF",
                     output_prompt=self.icom_output_prompt.emit,
-                    dial_changed=self.icom_dial_changed.emit,
+                    dial_changed=self.dial_changed.emit,
                     host=self.widgets["icomLANHostEntry"].text().strip(),
                     port=int(self.widgets["icomLANPortEntry"].text()),
                     username=self.widgets["icomLANUsernameEntry"].text(),
@@ -1740,6 +1810,9 @@ class MainWindow(QMainWindow):
             # Grey out some selectors, so the user cannot adjust them while we are decoding.
             self.widgets["audioDeviceSelector"].setEnabled(False)
             self.widgets["icomLANOutputSelector"].setEnabled(False)
+            self.widgets["sdrppRigctlSelector"].setEnabled(False)
+            self.widgets["rigctlPortSelector"].setEnabled(False)
+            self.widgets["rigctlCustomPortEntry"].setEnabled(False)
             self.widgets["audioSampleRateSelector"].setEnabled(False)
             self.widgets["horusModemSelector"].setEnabled(False)
             self.widgets["horusModemRateSelector"].setEnabled(False)
@@ -1752,6 +1825,7 @@ class MainWindow(QMainWindow):
                 self.audio_stream.stop()
             except Exception as e:
                 logging.exception("Could not stop audio stream.", exc_info=e)
+            self.stop_rigctl()
 
             try:
                 self.fft_process.stop()
@@ -1767,7 +1841,7 @@ class MainWindow(QMainWindow):
 
             self.widgets["startDecodeButton"].setText("Start")
             self.running = False
-            self.icom_dial_display.clear()
+            self.live_dial_display.clear()
             if self.icom_output_dialog:
                 self.icom_output_dialog.close()
 
@@ -1776,6 +1850,9 @@ class MainWindow(QMainWindow):
             # Re-Activate selectors.
             self.widgets["audioDeviceSelector"].setEnabled(True)
             self.widgets["icomLANOutputSelector"].setEnabled(True)
+            self.widgets["sdrppRigctlSelector"].setEnabled(True)
+            self.widgets["rigctlPortSelector"].setEnabled(True)
+            self.widgets["rigctlCustomPortEntry"].setEnabled(True)
             self.widgets["audioSampleRateSelector"].setEnabled(True)
             self.widgets["horusModemSelector"].setEnabled(True)
             self.widgets["horusModemRateSelector"].setEnabled(True)
